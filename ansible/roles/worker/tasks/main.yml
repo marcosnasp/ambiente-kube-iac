@@ -1,0 +1,8 @@
+---
+- name: Join worker node to the cluster
+  ansible.builtin.command: >-
+    {{ hostvars[groups['control_plane'][0]].worker_join_command }}
+    --cri-socket unix:///run/containerd/containerd.sock
+    --ignore-preflight-errors=Swap,SystemVerification
+  args:
+    creates: /etc/kubernetes/kubelet.conf

@@ -1,0 +1,39 @@
+---
+- name: Prepare all Kubernetes nodes
+  hosts: k8s
+  gather_facts: true
+  roles:
+    - common
+
+- name: Initialize the control plane
+  hosts: control_plane
+  gather_facts: true
+  roles:
+    - control_plane
+
+- name: Join worker nodes
+  hosts: workers
+  gather_facts: true
+  roles:
+    - worker
+
+- name: Verify the cluster
+  hosts: control_plane
+  gather_facts: false
+  tasks:
+    - name: Wait for all nodes to be Ready
+      ansible.builtin.command: kubectl wait --for=condition=Ready node --all --timeout=300s
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      changed_when: false
+
+    - name: Show cluster nodes
+      ansible.builtin.command: kubectl get nodes -o wide
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      changed_when: false
+      register: nodes
+
+    - name: Print nodes
+      ansible.builtin.debug:
+        var: nodes.stdout_lines

@@ -1,0 +1,8 @@
+k8s_minor: "v1.38"
+k8s_version: "1.38.0"
+k8s_pkg_suffix: "1.1"
+k8s_apt_repo: "https://pkgs.k8s.io/core:/stable:/{{ k8s_minor }}/deb/"
+pod_network_cidr: "10.244.0.0/16"
+flannel_manifest: "https://github.com/flannel-io/flannel/releases/download/v0.29.0/kube-flannel.yml"
+registry_host: "172.30.0.2:5000"
+registry_scheme: "https"

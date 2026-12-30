@@ -1,0 +1,130 @@
+---
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - containerd
+      - iptables
+      - conntrack
+      - socat
+      - ethtool
+    state: present
+    update_cache: true
+
+- name: Load kernel modules
+  ansible.builtin.command: "modprobe {{ item }}"
+  loop:
+    - overlay
+    - br_netfilter
+  changed_when: false
+
+- name: Persist kernel modules
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/k8s.conf
+    content: |
+      overlay
+      br_netfilter
+
+- name: Persist sysctl settings
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/99-kubernetes.conf
+    content: |
+      net.bridge.bridge-nf-call-iptables = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+      net.ipv4.ip_forward = 1
+
+- name: Apply sysctl settings
+  ansible.builtin.command: sysctl -p /etc/sysctl.d/99-kubernetes.conf
+  changed_when: false
+
+- name: Create containerd registry configuration directory
+  ansible.builtin.file:
+    path: "/etc/containerd/certs.d/{{ registry_host }}"
+    state: directory
+    mode: "0755"
+
+- name: Install local registry CA in containerd
+  ansible.builtin.copy:
+    src: registry-ca.crt
+    dest: "/etc/containerd/certs.d/{{ registry_host }}/ca.crt"
+    mode: "0644"
+  notify:
+    - Restart containerd
+    - Restart kubelet
+
+- name: Configure containerd hosts for local registry
+  ansible.builtin.template:
+    src: hosts.toml.j2
+    dest: "/etc/containerd/certs.d/{{ registry_host }}/hosts.toml"
+    mode: "0644"
+  notify:
+    - Restart containerd
+    - Restart kubelet
+
+- name: Render containerd config for Kubernetes
+  ansible.builtin.shell: |
+    set -e
+    tmp=$(mktemp)
+    containerd config default \
+      | sed -e 's/SystemdCgroup = false/SystemdCgroup = true/' \
+            -e 's#sandbox_image = ".*"#sandbox_image = "registry.k8s.io/pause:3.10.2"#' \
+            -e 's#bin_dir = "/usr/lib/cni"#bin_dir = "/opt/cni/bin"#' \
+            -e '/\[plugins."io.containerd.grpc.v1.cri".registry\]/,/config_path = ""/ s#config_path = ""#config_path = "/etc/containerd/certs.d"#' > "$tmp"
+    if ! cmp -s "$tmp" /etc/containerd/config.toml; then
+      install -m 0644 "$tmp" /etc/containerd/config.toml
+      echo changed
+    fi
+    rm -f "$tmp"
+  register: containerd_config
+  changed_when: "'changed' in containerd_config.stdout"
+  notify:
+    - Restart containerd
+    - Restart kubelet
+
+- name: Enable and start containerd
+  ansible.builtin.systemd:
+    name: containerd
+    enabled: true
+    state: started
+
+- name: Create apt keyrings directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Download Kubernetes apt signing key
+  ansible.builtin.get_url:
+    url: "{{ k8s_apt_repo }}Release.key"
+    dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
+    mode: "0644"
+
+- name: Add Kubernetes apt repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/kubernetes.list
+    content: |
+      deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc] {{ k8s_apt_repo }} /
+    mode: "0644"
+  register: kubernetes_repo
+
+- name: Refresh apt cache after adding Kubernetes repo
+  ansible.builtin.apt:
+    update_cache: true
+  when: kubernetes_repo.changed
+
+- name: Install Kubernetes components
+  ansible.builtin.apt:
+    name:
+      - "kubelet={{ k8s_version }}-{{ k8s_pkg_suffix }}"
+      - "kubeadm={{ k8s_version }}-{{ k8s_pkg_suffix }}"
+      - "kubectl={{ k8s_version }}-{{ k8s_pkg_suffix }}"
+    state: present
+
+- name: Hold Kubernetes packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop:
+    - kubelet
+    - kubeadm
+    - kubectl

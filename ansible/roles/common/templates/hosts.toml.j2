@@ -1,0 +1,5 @@
+server = "{{ registry_scheme }}://{{ registry_host }}"
+
+[host."{{ registry_scheme }}://{{ registry_host }}"]
+  capabilities = ["pull", "resolve"]
+  ca = "/etc/containerd/certs.d/{{ registry_host }}/ca.crt"

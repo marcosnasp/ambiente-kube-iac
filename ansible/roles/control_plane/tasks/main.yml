@@ -1,0 +1,65 @@
+---
+- name: Create kubeadm configuration
+  ansible.builtin.template:
+    src: kubeadm-config.yaml.j2
+    dest: /root/kubeadm-config.yaml
+    mode: "0600"
+
+- name: Initialize the control plane
+  ansible.builtin.command: >-
+    kubeadm init
+    --config /root/kubeadm-config.yaml
+    --ignore-preflight-errors=Swap,SystemVerification
+  args:
+    creates: /etc/kubernetes/admin.conf
+
+- name: Create root kubeconfig directory
+  ansible.builtin.file:
+    path: /root/.kube
+    state: directory
+    mode: "0700"
+
+- name: Configure kubectl for root
+  ansible.builtin.copy:
+    src: /etc/kubernetes/admin.conf
+    dest: /root/.kube/config
+    remote_src: true
+    mode: "0600"
+
+- name: Disable kube-proxy conntrack sysctls
+  ansible.builtin.shell: |
+    set -eu
+    cfg=$(kubectl -n kube-system get configmap kube-proxy -o jsonpath='{.data.config\.conf}')
+    new=$(printf '%s\n' "$cfg" | sed -E 's/^([[:space:]]*maxPerCore:).*/\1 0/; s/^([[:space:]]*min:).*/\1 0/')
+    if [ "$cfg" != "$new" ]; then
+      printf '%s\n' "$new" | python3 -c 'import json,sys; print(json.dumps({"data":{"config.conf":sys.stdin.read()}}))' > /tmp/kube-proxy-patch.json
+      kubectl -n kube-system patch configmap kube-proxy --type merge --patch-file /tmp/kube-proxy-patch.json
+    fi
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: kube_proxy_patch
+  changed_when: "'patched' in kube_proxy_patch.stdout"
+
+- name: Restart kube-proxy to load configuration
+  ansible.builtin.command: kubectl -n kube-system rollout restart daemonset/kube-proxy
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when: kube_proxy_patch.changed
+
+- name: Install Flannel CNI
+  ansible.builtin.command: "kubectl apply -f {{ flannel_manifest }}"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: flannel_apply
+  changed_when: "'created' in flannel_apply.stdout or 'configured' in flannel_apply.stdout"
+
+- name: Generate worker join command
+  ansible.builtin.command: kubeadm token create --print-join-command
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  changed_when: false
+  register: join_command
+
+- name: Save worker join command
+  ansible.builtin.set_fact:
+    worker_join_command: "{{ join_command.stdout }}"

@@ -1,0 +1,14 @@
+[control_plane]
+${control_plane} node_ip=${control_plane_ip} ansible_connection=community.docker.docker
+
+[workers]
+%{ for name, ip in workers ~}
+${name} node_ip=${ip} ansible_connection=community.docker.docker
+%{ endfor ~}
+
+[k8s:children]
+control_plane
+workers
+
+[all:vars]
+ansible_python_interpreter=/usr/bin/python3

@@ -1,0 +1,39 @@
+# OpenTofu / Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Ansible / inventário gerado
+ansible/inventory/hosts.ini
+*.retry
+.ansible/
+
+# Segredos e chaves privadas (certificados públicos .crt podem ser versionados)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.csr
+*.srl
+id_rsa*
+id_ed25519*
+.kube/
+kubeconfig*
+*.kubeconfig
+
+# Sistema / editor
+.DS_Store
+*.swp
